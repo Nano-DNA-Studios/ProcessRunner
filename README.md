@@ -204,9 +204,13 @@ if (hasFfmpeg)
 You can create your own custom runner by inheriting from the `BaseProcessRunner` class. This allows you to customize the behavior of the runner, such as adding additional features or modifying the way commands are executed. All boilerplate is taken care of, allowing you to focus on custom execution logic or extra features.
 
 # License
-Individuals can use the Library under the MIT License.
 
-Groups and or Companies consisting of 5 or more people can Contact MrDNAlex through the email `Mr.DNAlex.2003@gmail.com` to License the Library for usage. 
+This project is available under the NanoDNA Community License 1.0.
 
-# Support
-For Additional Support, Contact MrDNAlex through the email : `Mr.DNAlex.2003@gmail.com`.
+Individuals may use and modify the project for personal, hobby, educational, or research purposes outside the work or operations of a business or institution. Qualifying small businesses may use and modify it for their own project if they have no more than 20 people and no more than USD $10,000 in project revenue during the preceding rolling 12-month period.
+
+Businesses that exceed either threshold and institutional users must obtain separate written authorization from NanoDNA Studios. Redistribution or providing the software, modified versions, or derivative works to another person or entity also requires separate written authorization for each recipient.
+
+For licensing requests, contact: Mr.DNAlexandre@gmail.com
+
+This is a source-available license. It is not an OSI-approved open-source license.
