@@ -485,53 +485,47 @@ namespace NanoDNA.ProcessRunner
 
                         return new Result<int>(ResultStatus.Cancelled, FAILED_TO_RUN_EXIT_CODE, $"Command was canceled and has exited: {command}");
                     }
-                    
-                    if (gracefulExit)
+
+                    if (!gracefulExit)
+                        return await ForceKillAsync(process, streamTasks, command);
+
+                    using (CancellationTokenSource gracePeriodCts = new CancellationTokenSource())
                     {
-                        using (CancellationTokenSource gracePeriodCts = new CancellationTokenSource())
+                        Task gracePeriodTask = Task.Delay(5000, gracePeriodCts.Token);
+                        Task killTask = CancelProcessGracefully(process);
+
+                        Task completedKillTask = await Task.WhenAny(killTask, gracePeriodTask);
+
+                        if (completedKillTask == killTask)
+                            gracePeriodCts.Cancel();
+
+                        if (killTask.IsFaulted)
+                            Logger.Warn(killTask.Exception?.GetBaseException(), $"Graceful cancellation failed for command: {command}");
+
+                        if (!killTask.IsFaulted && process.HasExited)
                         {
-                            Task gracePeriodTask = Task.Delay(5000, gracePeriodCts.Token);
-                            Task killTask = CancelProcessGracefully(process);
+                            await process.WaitForExitAsync(CancellationToken.None);
+                            await SafeAwaitStreamsAsync(streamTasks);
 
-                            Task completedKillTask = await Task.WhenAny(killTask, gracePeriodTask);
-
-                            if (completedKillTask == killTask)
-                                gracePeriodCts.Cancel();
-
-                            if (killTask.IsFaulted)
-                                Logger.Warn(killTask.Exception?.GetBaseException(), $"Graceful cancellation failed for command: {command}");
-
-                            if (!killTask.IsFaulted && process.HasExited)
-                            {
-                                await process.WaitForExitAsync(CancellationToken.None);
-                                await SafeAwaitStreamsAsync(streamTasks);
-
-                                return new Result<int>(ResultStatus.Cancelled, FAILED_TO_RUN_EXIT_CODE, $"Command was canceled and exited gracefully: {command}");
-                            }
-
-                            if (process.HasExited)
-                            {
-                                await process.WaitForExitAsync(CancellationToken.None);
-                                await SafeAwaitStreamsAsync(streamTasks);
-
-                                return new Result<int>(ResultStatus.Cancelled, FAILED_TO_RUN_EXIT_CODE, $"Command was canceled and has exited: {command}");
-                            }
-
-                            bool graceCondition = completedKillTask == gracePeriodTask && !process.HasExited;
-
-                            string condition = graceCondition ? "did not exit within the grace period" : "cancellation resulted in an error";
-
-                            Logger.Warn($"Process {condition}. Force killing process tree: {command}");
+                            return new Result<int>(ResultStatus.Cancelled, FAILED_TO_RUN_EXIT_CODE, $"Command was canceled and exited gracefully: {command}");
                         }
+
+                        if (process.HasExited)
+                        {
+                            await process.WaitForExitAsync(CancellationToken.None);
+                            await SafeAwaitStreamsAsync(streamTasks);
+
+                            return new Result<int>(ResultStatus.Cancelled, FAILED_TO_RUN_EXIT_CODE, $"Command was canceled and has exited: {command}");
+                        }
+
+                        bool graceCondition = completedKillTask == gracePeriodTask && !process.HasExited;
+
+                        string condition = graceCondition ? "did not exit within the grace period" : "cancellation resulted in an error";
+
+                        Logger.Warn($"Process {condition}. Force killing process tree: {command}");
                     }
 
-                    if (!process.HasExited)
-                        process.Kill(entireProcessTree: true);
-
-                    await process.WaitForExitAsync(CancellationToken.None);
-                    await SafeAwaitStreamsAsync(streamTasks);
-
-                    return new Result<int>(ResultStatus.Cancelled, FAILED_TO_RUN_EXIT_CODE, $"Command was cancelled and was killed forcefully: {command}");
+                    return await ForceKillAsync(process, streamTasks, command);
                 }
 
                 await SafeAwaitStreamsAsync(streamTasks);
@@ -609,6 +603,24 @@ namespace NanoDNA.ProcessRunner
             }
 
             await process.WaitForExitAsync(CancellationToken.None);
+        }
+
+        /// <summary>
+        /// Forcefully kills the process tree, waits for process exit and stream drain, and returns a cancelled result.
+        /// </summary>
+        /// <param name="process">Process to terminate</param>
+        /// <param name="streamTasks">Active standard output and error drain tasks</param>
+        /// <param name="command">Formatted command string for the result message</param>
+        /// <returns>A cancelled <see cref="Result{T}"/> after process exit and stream drain</returns>
+        private async Task<Result<int>> ForceKillAsync(Process process, List<Task> streamTasks, string command)
+        {
+            if (!process.HasExited)
+                process.Kill(entireProcessTree: true);
+
+            await process.WaitForExitAsync(CancellationToken.None);
+            await SafeAwaitStreamsAsync(streamTasks);
+
+            return new Result<int>(ResultStatus.Cancelled, FAILED_TO_RUN_EXIT_CODE, $"Command was cancelled and was killed forcefully: {command}");
         }
 
         /// <summary>
