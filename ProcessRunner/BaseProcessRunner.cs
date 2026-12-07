@@ -393,7 +393,7 @@ namespace NanoDNA.ProcessRunner
                 if (process == null)
                 {
                     Logger.Error($"Process was Null : {command}");
-                    return new Result<int>(ResultStatus.Error, FAILED_TO_RUN_EXIT_CODE, "Process is null");
+                    return new Result<int>(ResultStatus.Error, FAILED_TO_RUN_EXIT_CODE, "Process is null", Environment.StackTrace);
                 }
 
                 List<Task> streamTasks = new List<Task>();
@@ -433,7 +433,7 @@ namespace NanoDNA.ProcessRunner
 
                 Logger.Error($"Command exited with code {process.ExitCode}: {command}");
 
-                return new Result<int>(ResultStatus.Error, process.ExitCode, $"Command ran and failed : {command}");
+                return new Result<int>(ResultStatus.Error, process.ExitCode, $"Command ran and failed : {command}", GetErrorStackTrace());
             }
         }
 
@@ -459,7 +459,7 @@ namespace NanoDNA.ProcessRunner
                 if (process == null)
                 {
                     Logger.Error($"Process was Null : {command}");
-                    return new Result<int>(ResultStatus.Error, FAILED_TO_RUN_EXIT_CODE, "Process is null");
+                    return new Result<int>(ResultStatus.Error, FAILED_TO_RUN_EXIT_CODE, "Process is null", Environment.StackTrace);
                 }
 
                 List<Task> streamTasks = new List<Task>();
@@ -527,6 +527,14 @@ namespace NanoDNA.ProcessRunner
 
                     return await ForceKillAsync(process, streamTasks, command);
                 }
+                catch (Exception ex)
+                {
+                    Logger.Error(ex, $"Command failed with exception: {command}");
+
+                    await SafeAwaitStreamsAsync(streamTasks);
+
+                    return new Result<int>(ResultStatus.Error, FAILED_TO_RUN_EXIT_CODE, $"Command failed with exception: {ex.Message}", ex.ToString());
+                }
 
                 await SafeAwaitStreamsAsync(streamTasks);
 
@@ -538,7 +546,7 @@ namespace NanoDNA.ProcessRunner
 
                 Logger.Error($"Command exited with code {process.ExitCode}: {command}");
 
-                return new Result<int>(ResultStatus.Error, process.ExitCode, $"Command ran and failed: {command}");
+                return new Result<int>(ResultStatus.Error, process.ExitCode, $"Command ran and failed: {command}", GetErrorStackTrace());
             }
         }
 
@@ -621,6 +629,35 @@ namespace NanoDNA.ProcessRunner
             await SafeAwaitStreamsAsync(streamTasks);
 
             return new Result<int>(ResultStatus.Cancelled, FAILED_TO_RUN_EXIT_CODE, $"Command was cancelled and was killed forcefully: {command}");
+        }
+
+        /// <summary>
+        /// Builds the full error diagnostic output for a failed process from <see cref="STDError"/>, falling back to <see cref="STDOutput"/> if no error output was captured.
+        /// </summary>
+        /// <returns>The captured error output joined by newlines, or <see langword="null"/> if neither stream recorded output</returns>
+        private string? GetErrorStackTrace()
+        {
+            string[] errorLines = STDError;
+
+            if (errorLines.Length > 0)
+            {
+                string errorText = string.Join(Environment.NewLine, errorLines);
+
+                if (!string.IsNullOrWhiteSpace(errorText))
+                    return errorText;
+            }
+
+            string[] outputLines = STDOutput;
+
+            if (outputLines.Length > 0)
+            {
+                string outputText = string.Join(Environment.NewLine, outputLines);
+
+                if (!string.IsNullOrWhiteSpace(outputText))
+                    return outputText;
+            }
+
+            return null;
         }
 
         /// <summary>
