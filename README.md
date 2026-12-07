@@ -73,7 +73,7 @@ ProcessRunner processRunner = new ProcessRunner("dotnet");
 Result<int> result = processRunner.Run("help");
 
 //Verify that the command was successful by checking the status or exit code
-if (result.IsSuccessful || result.Status == ResultStatus.Success || result.Data == 0)
+if (result.IsSuccess || result.Status == ResultStatus.Success || result.Data == 0)
 {
 	Console.WriteLine("Successfully Ran \"dotnet help\"");
 
@@ -85,7 +85,12 @@ if (result.IsSuccessful || result.Status == ResultStatus.Success || result.Data 
 else
 {
 	Console.WriteLine("Failed to run \"dotnet help\"");
-	Console.WriteLine(result.Content.Error);
+	Console.WriteLine(result.Message);
+
+	if (result.HasStackTrace)
+	{
+		Console.WriteLine(result.StackTrace);
+	}
 }
 ```
 
@@ -102,18 +107,25 @@ CommandRunner commandRunner = new CommandRunner();
 Result<int> result = commandRunner.Run("echo Hello World");
 
 //Verify that the command was successful by checking the status or exit code
-if (result.IsSuccessful || result.Status == ResultStatus.Success || result.Data == 0)
+if (result.IsSuccess || result.Status == ResultStatus.Success || result.Data == 0)
 {
-	Console.WriteLine("Successfully Ran \"echo Hello World\"")
+	Console.WriteLine("Successfully Ran \"echo Hello World\"");
+
 	foreach (string line in commandRunner.STDOutput)
 	{
 		Console.WriteLine(line);
 	}
-} else
+}
+else
 {
 	Console.WriteLine("Failed to run \"echo Hello World\"");
-	Console.WriteLine(result.Content.Status);
-}}
+	Console.WriteLine(result.Message);
+
+	if (result.HasStackTrace)
+	{
+		Console.WriteLine(result.StackTrace);
+	}
+}
 ```
 
 ## Handling Timeouts and Cancellations
@@ -135,18 +147,40 @@ if (result.IsCancelled || result.Status == ResultStatus.Cancelled || result.Data
 }
 ```
 
-## Asynchronous Execution with CancellationToken
-You can pass a standard .NET CancellationToken to asynchronous tasks. The library attempts to send a graceful termination signal (SIGTERM on Linux/MacOS or a Ctrl+C emulation on Windows) before resorting to a forceful process tree termination.
+### Asynchronous Execution with CancellationToken
+You can pass a standard .NET `CancellationToken` to `RunAsync`. By default (`gracefulExit: false`), cancellation forcefully terminates the process tree. Passing `gracefulExit: true` attempts graceful termination first (`SIGTERM` on Linux/MacOS or Ctrl+C / stdin close on Windows) with a 5-second grace period before falling back to a forceful process tree kill. In all token-driven cancellation paths (pre-start, graceful exit, or forced kill), `RunAsync` waits for process exit and drains redirected streams before returning `ResultStatus.Cancelled`.
 
 ```csharp
 using CancellationTokenSource cts = new CancellationTokenSource(TimeSpan.FromSeconds(3));
 CommandRunner runner = new CommandRunner();
 
-Result<int> result = await runner.RunAsync("long-running-script.sh", cts.Token);
+Result<int> result = await runner.RunAsync("long-running-script.sh", cts.Token, gracefulExit: true);
 
 if (result.IsCancelled || result.Status == ResultStatus.Cancelled || result.Data == -1)
 {
 	Console.WriteLine("The Process was cancelled by the user.");
+}
+```
+
+### Error Diagnostics (`StackTrace`)
+When `Run` or `RunAsync` returns `ResultStatus.Error`, `result.StackTrace` (checked via `result.HasStackTrace`) contains the full diagnostic output for debugging:
+- **Non-zero exit code:** Full captured `STDError` output (falling back to `STDOutput` if `STDError` is empty, or `null` if neither stream produced output).
+- **Null process start (`Process.Start` returns `null`):** `Environment.StackTrace`.
+- **Unexpected exception in `RunAsync`:** Full exception details (`ex.ToString()`).
+
+```csharp
+CommandRunner runner = new CommandRunner();
+Result<int> result = await runner.RunAsync("invalid-command");
+
+if (result.IsError)
+{
+	Console.WriteLine($"Exit Code: {result.Data}");
+	Console.WriteLine(result.Message);
+
+	if (result.HasStackTrace)
+	{
+		Console.WriteLine(result.StackTrace);
+	}
 }
 ```
 
