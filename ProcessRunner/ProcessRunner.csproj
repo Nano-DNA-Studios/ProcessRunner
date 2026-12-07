@@ -37,6 +37,7 @@
 		<None Include="..\Directory.Build.props" Link="Docs\Directory.Build.props" />
 		<None Include="..\Directory.Packages.props" Link="Docs\Directory.Packages.props" />
 		<None Include="..\LICENSE" Link="Docs\LICENSE" />
+		<None Include="..\nuget.config" Link="Docs\Nuget.config" />
 
 		<!-- Workflow Scripts -->
 		<None Include="..\.github\workflows\build.yml" Link="Workflows\build.yml" />
