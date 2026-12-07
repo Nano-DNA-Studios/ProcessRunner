@@ -664,7 +664,7 @@ namespace NanoDNA.ProcessRunner.Tests
         }
 
         /// <summary>
-        /// Tests that <see cref="BaseProcessRunner.RunAsync(string, CancellationToken, bool)"/> handles an exception during the graceful cancellation sequence by force-killing the process and returning an Error status.
+        /// Tests that <see cref="BaseProcessRunner.RunAsync(string, CancellationToken, bool)"/> handles an exception during the graceful cancellation sequence by force-killing the process and returning a Cancelled status.
         /// </summary>
         [Test]
         public async Task RunAsyncCancellationErrorFallback()
@@ -683,7 +683,7 @@ namespace NanoDNA.ProcessRunner.Tests
 
             Result<int> result = await runTask;
 
-            Assert.That(result.Status, Is.EqualTo(ResultStatus.Error));
+            Assert.That(result.Status, Is.EqualTo(ResultStatus.Cancelled));
             Assert.That(result.Data, Is.EqualTo(-1));
             Assert.That(result.Message, Does.Contain("killed forcefully"));
 
@@ -707,9 +707,253 @@ namespace NanoDNA.ProcessRunner.Tests
 
             Result<int> result = await runTask;
 
-            Assert.That(result.Status, Is.EqualTo(ResultStatus.Error));
+            Assert.That(result.Status, Is.EqualTo(ResultStatus.Cancelled));
             Assert.That(result.Data, Is.EqualTo(-1));
             Assert.That(result.Message, Does.Contain("killed forcefully"));
+        }
+
+        /// <summary>
+        /// Tests that <see cref="BaseProcessRunner.RunAsync(string, CancellationToken, bool)"/> returns Cancelled without starting the process when provided a pre-cancelled token.
+        /// </summary>
+        /// <param name="gracefulExit">Whether graceful exit is enabled.</param>
+        [Test]
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task RunAsyncPreCancelledTokenDoesNotStartProcess(bool gracefulExit)
+        {
+            string markerPath = Path.Combine(Path.GetTempPath(), $"processrunner_precancel_{Guid.NewGuid():N}.txt");
+            string app = OperatingSystem.IsWindows() ? "cmd.exe" : "/bin/sh";
+            string args = OperatingSystem.IsWindows()
+                ? $"/c echo SHOULD_NOT_RUN&echo started>\"{markerPath}\""
+                : $"-c \"echo SHOULD_NOT_RUN; echo started > \\\"{markerPath}\\\"\"";
+
+            try
+            {
+                TestRunner runner = new TestRunner(app);
+                using CancellationTokenSource cts = new CancellationTokenSource();
+                cts.Cancel();
+
+                Result<int> result = await runner.RunAsync(args, cts.Token, gracefulExit);
+
+                Assert.That(result.Status, Is.EqualTo(ResultStatus.Cancelled));
+                Assert.That(result.Data, Is.EqualTo(-1));
+                Assert.That(result.Message, Does.Contain("cancelled before starting"));
+                Assert.That(runner.STDOutput, Is.Empty);
+                Assert.That(runner.STDError, Is.Empty);
+                Assert.That(File.Exists(markerPath), Is.False);
+            }
+            finally
+            {
+                if (File.Exists(markerPath))
+                    File.Delete(markerPath);
+            }
+        }
+
+        /// <summary>
+        /// Tests that <see cref="BaseProcessRunner.RunAsync(string, CancellationToken, bool)"/> drains redirected output and error streams before returning Cancelled on graceful cancellation.
+        /// </summary>
+        [Test]
+        public async Task RunAsyncGracefulCancellationDrainsOutputBeforeReturning()
+        {
+            string app = OperatingSystem.IsWindows() ? "cmd.exe" : "/bin/sh";
+            string args = OperatingSystem.IsWindows()
+                ? "/k echo GRACEFUL_READY&echo GRACEFUL_ERR>&2"
+                : "-c \"echo GRACEFUL_READY; echo GRACEFUL_ERR >&2; exec sleep 10\"";
+
+            TestRunner runner = new TestRunner(app);
+            using CancellationTokenSource cts = new CancellationTokenSource();
+            TaskCompletionSource<bool> outputReady = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            TaskCompletionSource<bool> errorReady = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            runner.STDOutputReceived += (sender, e) =>
+            {
+                if (e.Data.Contains("GRACEFUL_READY"))
+                    outputReady.TrySetResult(true);
+            };
+
+            runner.STDErrorReceived += (sender, e) =>
+            {
+                if (e.Data.Contains("GRACEFUL_ERR"))
+                    errorReady.TrySetResult(true);
+            };
+
+            Task<Result<int>> runTask = runner.RunAsync(args, cts.Token, gracefulExit: true);
+            Task readyTask = Task.WhenAll(outputReady.Task, errorReady.Task);
+            Task completedReadyTask = await Task.WhenAny(readyTask, Task.Delay(5000));
+
+            Assert.That(completedReadyTask, Is.SameAs(readyTask), "Process did not emit readiness output in time.");
+
+            cts.Cancel();
+
+            Result<int> result = await runTask;
+
+            Assert.That(result.Status, Is.EqualTo(ResultStatus.Cancelled));
+            Assert.That(result.Data, Is.EqualTo(-1));
+            Assert.That(result.Message, Does.Contain("exited gracefully"));
+            Assert.That(runner.STDOutput, Has.Some.Contains("GRACEFUL_READY"));
+            Assert.That(runner.STDError, Has.Some.Contains("GRACEFUL_ERR"));
+        }
+
+        /// <summary>
+        /// Tests that <see cref="BaseProcessRunner.RunAsync(string, CancellationToken, bool)"/> force-kills the process tree and drains redirected streams before returning Cancelled.
+        /// </summary>
+        [Test]
+        public async Task RunAsyncForceKillCancellationDrainsOutputBeforeReturning()
+        {
+            string app = OperatingSystem.IsWindows() ? "cmd.exe" : "/bin/sh";
+            string args = OperatingSystem.IsWindows()
+                ? "/c echo FORCE_READY&echo FORCE_ERR>&2&ping -n 15 127.0.0.1 >nul"
+                : "-c \"echo FORCE_READY; echo FORCE_ERR >&2; exec sleep 15\"";
+
+            TestRunner runner = new TestRunner(app);
+            using CancellationTokenSource cts = new CancellationTokenSource();
+            TaskCompletionSource<bool> outputReady = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            TaskCompletionSource<bool> errorReady = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            runner.STDOutputReceived += (sender, e) =>
+            {
+                if (e.Data.Contains("FORCE_READY"))
+                    outputReady.TrySetResult(true);
+            };
+
+            runner.STDErrorReceived += (sender, e) =>
+            {
+                if (e.Data.Contains("FORCE_ERR"))
+                    errorReady.TrySetResult(true);
+            };
+
+            Stopwatch stopwatch = Stopwatch.StartNew();
+            Task<Result<int>> runTask = runner.RunAsync(args, cts.Token, gracefulExit: false);
+            Task readyTask = Task.WhenAll(outputReady.Task, errorReady.Task);
+            Task completedReadyTask = await Task.WhenAny(readyTask, Task.Delay(5000));
+
+            Assert.That(completedReadyTask, Is.SameAs(readyTask), "Process did not emit readiness output in time.");
+
+            cts.Cancel();
+
+            Result<int> result = await runTask;
+            stopwatch.Stop();
+
+            Assert.That(result.Status, Is.EqualTo(ResultStatus.Cancelled));
+            Assert.That(result.Data, Is.EqualTo(-1));
+            Assert.That(result.Message, Does.Contain("killed forcefully"));
+            Assert.That(runner.STDOutput, Has.Some.Contains("FORCE_READY"));
+            Assert.That(runner.STDError, Has.Some.Contains("FORCE_ERR"));
+            Assert.That(stopwatch.Elapsed, Is.LessThan(TimeSpan.FromSeconds(10)));
+        }
+
+        /// <summary>
+        /// Tests that <see cref="BaseProcessRunner.RunAsync(string, CancellationToken, bool)"/> returns Error with the exact non-zero exit code and drained error stream when a non-cancelled process fails.
+        /// </summary>
+        /// <param name="gracefulExit">Whether graceful exit is enabled.</param>
+        [Test]
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task RunAsyncNormalErrorReturnsErrorAndPreservesExitCode(bool gracefulExit)
+        {
+            string app = OperatingSystem.IsWindows() ? "cmd.exe" : "/bin/sh";
+            string args = OperatingSystem.IsWindows()
+                ? "/c echo NORMAL_ERR>&2&exit /b 42"
+                : "-c \"echo NORMAL_ERR >&2; exit 42\"";
+
+            TestRunner runner = new TestRunner(app);
+            using CancellationTokenSource cts = new CancellationTokenSource();
+
+            Result<int> result = await runner.RunAsync(args, cts.Token, gracefulExit);
+
+            Assert.That(result.Status, Is.EqualTo(ResultStatus.Error));
+            Assert.That(result.Data, Is.EqualTo(42));
+            Assert.That(result.Message, Does.Contain("failed"));
+            Assert.That(runner.STDError, Has.Some.Contains("NORMAL_ERR"));
+            Assert.That(result.HasStackTrace, Is.True);
+            Assert.That(result.StackTrace, Does.Contain("NORMAL_ERR"));
+        }
+
+        /// <summary>
+        /// Tests that <see cref="BaseProcessRunner.Run(string, TimeSpan?)"/> populates <see cref="Result.StackTrace"/> with the full captured standard error output on failure.
+        /// </summary>
+        [Test]
+        public void RunErrorIncludesFullStdErrorInStackTrace()
+        {
+            string app = OperatingSystem.IsWindows() ? "cmd.exe" : "/bin/sh";
+            string args = OperatingSystem.IsWindows()
+                ? "/c echo ERR_LINE_1>&2&echo ERR_LINE_2>&2&exit /b 42"
+                : "-c \"echo ERR_LINE_1 >&2; echo ERR_LINE_2 >&2; exit 42\"";
+
+            TestRunner runner = new TestRunner(app);
+
+            Result<int> result = runner.Run(args);
+
+            Assert.That(result.Status, Is.EqualTo(ResultStatus.Error));
+            Assert.That(result.Data, Is.EqualTo(42));
+            Assert.That(result.HasStackTrace, Is.True);
+            Assert.That(result.StackTrace, Does.Contain("ERR_LINE_1"));
+            Assert.That(result.StackTrace, Does.Contain("ERR_LINE_2"));
+        }
+
+        /// <summary>
+        /// Tests that <see cref="BaseProcessRunner.RunAsync(string, CancellationToken, bool)"/> populates <see cref="Result.StackTrace"/> with the full captured standard error output on failure.
+        /// </summary>
+        [Test]
+        public async Task RunAsyncErrorIncludesFullStdErrorInStackTrace()
+        {
+            string app = OperatingSystem.IsWindows() ? "cmd.exe" : "/bin/sh";
+            string args = OperatingSystem.IsWindows()
+                ? "/c echo ASYNC_ERR_1>&2&echo ASYNC_ERR_2>&2&exit /b 42"
+                : "-c \"echo ASYNC_ERR_1 >&2; echo ASYNC_ERR_2 >&2; exit 42\"";
+
+            TestRunner runner = new TestRunner(app);
+
+            Result<int> result = await runner.RunAsync(args);
+
+            Assert.That(result.Status, Is.EqualTo(ResultStatus.Error));
+            Assert.That(result.Data, Is.EqualTo(42));
+            Assert.That(result.HasStackTrace, Is.True);
+            Assert.That(result.StackTrace, Does.Contain("ASYNC_ERR_1"));
+            Assert.That(result.StackTrace, Does.Contain("ASYNC_ERR_2"));
+        }
+
+        /// <summary>
+        /// Tests that <see cref="BaseProcessRunner.RunAsync(string, CancellationToken, bool)"/> falls back to captured standard output in <see cref="Result.StackTrace"/> when standard error is empty.
+        /// </summary>
+        [Test]
+        public async Task RunAsyncErrorFallsBackToStdOutputWhenStdErrorIsEmpty()
+        {
+            string app = OperatingSystem.IsWindows() ? "cmd.exe" : "/bin/sh";
+            string args = OperatingSystem.IsWindows()
+                ? "/c echo STDOUT_ONLY_ERR&exit /b 7"
+                : "-c \"echo STDOUT_ONLY_ERR; exit 7\"";
+
+            TestRunner runner = new TestRunner(app);
+
+            Result<int> result = await runner.RunAsync(args);
+
+            Assert.That(result.Status, Is.EqualTo(ResultStatus.Error));
+            Assert.That(result.Data, Is.EqualTo(7));
+            Assert.That(runner.STDError, Is.Empty);
+            Assert.That(result.HasStackTrace, Is.True);
+            Assert.That(result.StackTrace, Does.Contain("STDOUT_ONLY_ERR"));
+        }
+
+        /// <summary>
+        /// Tests that <see cref="BaseProcessRunner.RunAsync(string, CancellationToken, bool)"/> leaves <see cref="Result.StackTrace"/> null when a failing process produces no output on either stream.
+        /// </summary>
+        [Test]
+        public async Task RunAsyncErrorHasNoStackTraceWhenStreamsAreEmpty()
+        {
+            string app = OperatingSystem.IsWindows() ? "cmd.exe" : "/bin/sh";
+            string args = OperatingSystem.IsWindows()
+                ? "/c exit /b 5"
+                : "-c \"exit 5\"";
+
+            TestRunner runner = new TestRunner(app);
+
+            Result<int> result = await runner.RunAsync(args);
+
+            Assert.That(result.Status, Is.EqualTo(ResultStatus.Error));
+            Assert.That(result.Data, Is.EqualTo(5));
+            Assert.That(result.HasStackTrace, Is.False);
+            Assert.That(result.StackTrace, Is.Null);
         }
 
         /// <summary>
@@ -1049,7 +1293,7 @@ namespace NanoDNA.ProcessRunner.Tests
 
             Result<int> result = await runTask;
 
-            Assert.That(result.Status, Is.EqualTo(ResultStatus.Error));
+            Assert.That(result.Status, Is.EqualTo(ResultStatus.Cancelled));
             Assert.That(result.Data, Is.EqualTo(-1));
             Assert.That(result.Message, Does.Contain("killed forcefully"));
         }

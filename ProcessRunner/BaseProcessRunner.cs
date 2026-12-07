@@ -393,7 +393,7 @@ namespace NanoDNA.ProcessRunner
                 if (process == null)
                 {
                     Logger.Error($"Process was Null : {command}");
-                    return new Result<int>(ResultStatus.Error, FAILED_TO_RUN_EXIT_CODE, "Process is null");
+                    return new Result<int>(ResultStatus.Error, FAILED_TO_RUN_EXIT_CODE, "Process is null", Environment.StackTrace);
                 }
 
                 List<Task> streamTasks = new List<Task>();
@@ -433,7 +433,7 @@ namespace NanoDNA.ProcessRunner
 
                 Logger.Error($"Command exited with code {process.ExitCode}: {command}");
 
-                return new Result<int>(ResultStatus.Error, process.ExitCode, $"Command ran and failed : {command}");
+                return new Result<int>(ResultStatus.Error, process.ExitCode, $"Command ran and failed : {command}", GetErrorStackTrace());
             }
         }
 
@@ -459,7 +459,7 @@ namespace NanoDNA.ProcessRunner
                 if (process == null)
                 {
                     Logger.Error($"Process was Null : {command}");
-                    return new Result<int>(ResultStatus.Error, FAILED_TO_RUN_EXIT_CODE, "Process is null");
+                    return new Result<int>(ResultStatus.Error, FAILED_TO_RUN_EXIT_CODE, "Process is null", Environment.StackTrace);
                 }
 
                 List<Task> streamTasks = new List<Task>();
@@ -473,25 +473,50 @@ namespace NanoDNA.ProcessRunner
                 try
                 {
                     await process.WaitForExitAsync(cancellationToken);
-                    await SafeAwaitStreamsAsync(streamTasks);
                 }
-                catch
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
                 {
                     Logger.Warn($"Cancellation requested for command: {command}");
 
                     if (process.HasExited)
-                        return new Result<int>(ResultStatus.Cancelled, FAILED_TO_RUN_EXIT_CODE, $"Command was canceled and has exited: {command}");
-
-                    if (gracefulExit)
                     {
-                        Task gracePeriodTask = Task.Delay(5000);
+                        await process.WaitForExitAsync(CancellationToken.None);
+                        await SafeAwaitStreamsAsync(streamTasks);
+
+                        return new Result<int>(ResultStatus.Cancelled, FAILED_TO_RUN_EXIT_CODE, $"Command was canceled and has exited: {command}");
+                    }
+
+                    if (!gracefulExit)
+                        return await ForceKillAsync(process, streamTasks, command);
+
+                    using (CancellationTokenSource gracePeriodCts = new CancellationTokenSource())
+                    {
+                        Task gracePeriodTask = Task.Delay(5000, gracePeriodCts.Token);
                         Task killTask = CancelProcessGracefully(process);
 
                         Task completedKillTask = await Task.WhenAny(killTask, gracePeriodTask);
 
+                        if (completedKillTask == killTask)
+                            gracePeriodCts.Cancel();
 
-                        if (completedKillTask == killTask && process.HasExited)
+                        if (killTask.IsFaulted)
+                            Logger.Warn(killTask.Exception?.GetBaseException(), $"Graceful cancellation failed for command: {command}");
+
+                        if (!killTask.IsFaulted && process.HasExited)
+                        {
+                            await process.WaitForExitAsync(CancellationToken.None);
+                            await SafeAwaitStreamsAsync(streamTasks);
+
                             return new Result<int>(ResultStatus.Cancelled, FAILED_TO_RUN_EXIT_CODE, $"Command was canceled and exited gracefully: {command}");
+                        }
+
+                        if (process.HasExited)
+                        {
+                            await process.WaitForExitAsync(CancellationToken.None);
+                            await SafeAwaitStreamsAsync(streamTasks);
+
+                            return new Result<int>(ResultStatus.Cancelled, FAILED_TO_RUN_EXIT_CODE, $"Command was canceled and has exited: {command}");
+                        }
 
                         bool graceCondition = completedKillTask == gracePeriodTask && !process.HasExited;
 
@@ -500,12 +525,18 @@ namespace NanoDNA.ProcessRunner
                         Logger.Warn($"Process {condition}. Force killing process tree: {command}");
                     }
 
-                    process.Kill(entireProcessTree: true);
-                    await process.WaitForExitAsync(CancellationToken.None);
+                    return await ForceKillAsync(process, streamTasks, command);
+                }
+                catch (Exception ex)
+                {
+                    Logger.Error(ex, $"Command failed with exception: {command}");
+
                     await SafeAwaitStreamsAsync(streamTasks);
 
-                    return new Result<int>(ResultStatus.Error, FAILED_TO_RUN_EXIT_CODE, $"Command was canceled and was killed forcefully: {command}");
+                    return new Result<int>(ResultStatus.Error, FAILED_TO_RUN_EXIT_CODE, $"Command failed with exception: {ex.Message}", ex.ToString());
                 }
+
+                await SafeAwaitStreamsAsync(streamTasks);
 
                 if (process.ExitCode == 0)
                 {
@@ -515,7 +546,7 @@ namespace NanoDNA.ProcessRunner
 
                 Logger.Error($"Command exited with code {process.ExitCode}: {command}");
 
-                return new Result<int>(ResultStatus.Error, process.ExitCode, $"Command ran and failed: {command}");
+                return new Result<int>(ResultStatus.Error, process.ExitCode, $"Command ran and failed: {command}", GetErrorStackTrace());
             }
         }
 
@@ -580,6 +611,53 @@ namespace NanoDNA.ProcessRunner
             }
 
             await process.WaitForExitAsync(CancellationToken.None);
+        }
+
+        /// <summary>
+        /// Forcefully kills the process tree, waits for process exit and stream drain, and returns a cancelled result.
+        /// </summary>
+        /// <param name="process">Process to terminate</param>
+        /// <param name="streamTasks">Active standard output and error drain tasks</param>
+        /// <param name="command">Formatted command string for the result message</param>
+        /// <returns>A cancelled <see cref="Result{T}"/> after process exit and stream drain</returns>
+        private async Task<Result<int>> ForceKillAsync(Process process, List<Task> streamTasks, string command)
+        {
+            if (!process.HasExited)
+                process.Kill(entireProcessTree: true);
+
+            await process.WaitForExitAsync(CancellationToken.None);
+            await SafeAwaitStreamsAsync(streamTasks);
+
+            return new Result<int>(ResultStatus.Cancelled, FAILED_TO_RUN_EXIT_CODE, $"Command was cancelled and was killed forcefully: {command}");
+        }
+
+        /// <summary>
+        /// Builds the full error diagnostic output for a failed process from <see cref="STDError"/>, falling back to <see cref="STDOutput"/> if no error output was captured.
+        /// </summary>
+        /// <returns>The captured error output joined by newlines, or <see langword="null"/> if neither stream recorded output</returns>
+        private string? GetErrorStackTrace()
+        {
+            string[] errorLines = STDError;
+
+            if (errorLines.Length > 0)
+            {
+                string errorText = string.Join(Environment.NewLine, errorLines);
+
+                if (!string.IsNullOrWhiteSpace(errorText))
+                    return errorText;
+            }
+
+            string[] outputLines = STDOutput;
+
+            if (outputLines.Length > 0)
+            {
+                string outputText = string.Join(Environment.NewLine, outputLines);
+
+                if (!string.IsNullOrWhiteSpace(outputText))
+                    return outputText;
+            }
+
+            return null;
         }
 
         /// <summary>

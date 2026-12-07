@@ -220,19 +220,12 @@ namespace NanoDNA.ProcessRunner.Tests
 
             Result<int> result = await runTask;
 
+            string expectedMessage = gracefulExit && !OperatingSystem.IsWindows() ? "exited gracefully" : "killed forcefully";
+
             Assert.That(result, Is.Not.Null, "Command RunAsync cancellation result should not be null");
             Assert.That(result.Data, Is.EqualTo(-1), "Command RunAsync cancellation result data should be -1");
-
-            if (gracefulExit && !OperatingSystem.IsWindows())
-            {
-                Assert.That(result.Status, Is.EqualTo(ResultStatus.Cancelled));
-                Assert.That(result.Message, Does.Contain("exited gracefully"));
-            }
-            else
-            {
-                Assert.That(result.Status, Is.EqualTo(ResultStatus.Error));
-                Assert.That(result.Message, Does.Contain("killed forcefully"));
-            }
+            Assert.That(result.Status, Is.EqualTo(ResultStatus.Cancelled));
+            Assert.That(result.Message, Does.Contain(expectedMessage));
         }
 
         /// <summary>

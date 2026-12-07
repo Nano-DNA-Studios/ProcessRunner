@@ -6,22 +6,27 @@ on:
   
 permissions:
   contents: read 
+  packages: read
 
 jobs:
   setup:
     runs-on: ["self-hosted", "run-${{github.run_id}}"]
     steps:
-      - name: Install .NET to Device
-        uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: "8.x.x"
-
       - name: Clone and Checkout the Repo
         uses: actions/checkout@v4
         with:
           submodules: recursive
           token: ${{ secrets.GITHUB_TOKEN }}
           clean: true
+
+      - name: Install .NET to Device
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.x.x"
+          source-url: https://nuget.pkg.github.com/Nano-DNA-Studios/index.json
+          config-file: nuget.config
+        env:
+          NUGET_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Run .NET Restore to reload NuGet Packages
         run: dotnet restore 
@@ -30,5 +35,14 @@ jobs:
     needs: setup
     runs-on: ["self-hosted", "run-${{github.run_id}}"]
     steps:
+      - name: Authenticate .NET with GitHub Packages
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.x.x"
+          source-url: https://nuget.pkg.github.com/Nano-DNA-Studios/index.json
+          config-file: nuget.config
+        env:
+          NUGET_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
       - name: Run Unit Tests using NUnit
         run: dotnet test -c Release --logger "console;verbosity=detailed" --filter "TestCategory!=Integration"
