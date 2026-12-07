@@ -504,7 +504,7 @@ namespace NanoDNA.ProcessRunner
                     await process.WaitForExitAsync(CancellationToken.None);
                     await SafeAwaitStreamsAsync(streamTasks);
 
-                    return new Result<int>(ResultStatus.Error, FAILED_TO_RUN_EXIT_CODE, $"Command was canceled and was killed forcefully: {command}");
+                    return new Result<int>(ResultStatus.Cancelled, FAILED_TO_RUN_EXIT_CODE, $"Command was cancelled and was killed forcefully: {command}");
                 }
 
                 if (process.ExitCode == 0)
