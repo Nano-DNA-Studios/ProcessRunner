@@ -19,7 +19,9 @@ namespace NanoDNA.ProcessRunner
         /// <summary>
         /// Thread-safe cache mapping normalized application names to their resolved executable paths.
         /// </summary>
-        private static readonly ConcurrentDictionary<string, string> _AvailableApplications = new ConcurrentDictionary<string, string>();
+        private static readonly ConcurrentDictionary<string, string> _AvailableApplications =
+            new ConcurrentDictionary<string, string>(
+                OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
 
         /// <summary>
         /// Removes all cached application entries.
@@ -36,14 +38,14 @@ namespace NanoDNA.ProcessRunner
         /// <summary>
         /// Removes a single application entry from the cache if it is present.
         /// </summary>
-        /// <param name="applicationName">Cached key of the application to remove.</param>
+        /// <param name="applicationName">Name of the application to remove from the cache.</param>
         /// <returns><see langword="true"/> if the entry was removed from the cache; otherwise, <see langword="false"/>.</returns>
         public static bool Invalidate(string applicationName)
         {
-            if (_AvailableApplications.ContainsKey(applicationName))
-                return _AvailableApplications.TryRemove(applicationName, out _);
+            if (string.IsNullOrWhiteSpace(applicationName))
+                return false;
 
-            return _AvailableApplications.ContainsKey(applicationName);
+            return _AvailableApplications.TryRemove(applicationName.Trim(), out _);
         }
 
         /// <summary>
@@ -83,39 +85,64 @@ namespace NanoDNA.ProcessRunner
         }
 
         /// <summary>
-        /// Attempts to resolve the executable path for an application using the OS lookup utility (<c>where</c> on Windows, <c>which</c> on Unix).
+        /// Attempts to resolve the executable path for an application by checking rooted Windows paths directly or invoking the OS lookup utility (<c>where</c> on Windows, <c>which</c> on Unix).
         /// </summary>
-        /// <param name="applicationName">Name of the application to look up.</param>
-        /// <param name="resolvedPath">When this method returns, contains the standard output path read from the lookup utility, or <see cref="string.Empty"/> if the lookup process failed to start.</param>
-        /// <returns><see langword="true"/> if the lookup exited with code 0 and the resolved file exists; otherwise, <see langword="false"/>.</returns>
-        private static bool TryResolveApplicationPath(string applicationName, out string resolvedPath)
+        /// <param name="applicationName">Normalized name or path of the application to look up.</param>
+        /// <param name="resolvedPath">When this method returns, contains the first existing executable path resolved for the application, or <see langword="null"/> if resolution failed.</param>
+        /// <returns><see langword="true"/> if the application was resolved to an existing file path; otherwise, <see langword="false"/>.</returns>
+        private static bool TryResolveApplicationPath(string applicationName, out string? resolvedPath)
         {
             Logger.Trace("Trying to resolve application path");
+
+            resolvedPath = null;
+
+            if (OperatingSystem.IsWindows() && Path.IsPathRooted(applicationName))
+            {
+                if (!File.Exists(applicationName))
+                    return false;
+
+                resolvedPath = Path.GetFullPath(applicationName);
+                Logger.Trace($"Resolved Application Path : {applicationName} : {resolvedPath}");
+                return true;
+            }
 
             ProcessStartInfo startInfo = new ProcessStartInfo
             {
                 FileName = OperatingSystem.IsWindows() ? "where" : "which",
-                Arguments = applicationName,
                 RedirectStandardOutput = true,
                 RedirectStandardError = true,
-                UseShellExecute = false
+                UseShellExecute = false,
+                CreateNoWindow = true
             };
+
+            startInfo.ArgumentList.Add(applicationName);
 
             using (Process? process = Process.Start(startInfo))
             {
                 if (process == null)
-                {
-                    resolvedPath = string.Empty;
                     return false;
-                }
 
+                string output = process.StandardOutput.ReadToEnd();
                 process.WaitForExit();
 
-                resolvedPath = process.StandardOutput.ReadToEnd();
+                if (process.ExitCode != 0 || string.IsNullOrWhiteSpace(output))
+                    return false;
 
-                Logger.Trace($"Resolved Application Path : {applicationName} : {resolvedPath}");
+                string[] candidatePaths = output.Split(new char[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
 
-                return process.ExitCode == 0 && File.Exists(resolvedPath);
+                foreach (string candidatePath in candidatePaths)
+                {
+                    string trimmedPath = candidatePath.Trim();
+
+                    if (File.Exists(trimmedPath))
+                    {
+                        resolvedPath = trimmedPath;
+                        Logger.Trace($"Resolved Application Path : {applicationName} : {resolvedPath}");
+                        return true;
+                    }
+                }
+
+                return false;
             }
         }
     }
