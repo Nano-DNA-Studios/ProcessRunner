@@ -12,6 +12,11 @@ namespace NanoDNA.ProcessRunner
     public static class ApplicationCache
     {
         /// <summary>
+        /// Line-break characters used to split standard output returned by the OS lookup utility into candidate executable paths.
+        /// </summary>
+        private static readonly char[] SPLIT_CHARACTERS = new char[] { '\r', '\n' };
+
+        /// <summary>
         /// Instance of the Class Logger for the class.
         /// </summary>
         private static readonly Logger Logger = LogManager.GetCurrentClassLogger();
@@ -93,7 +98,6 @@ namespace NanoDNA.ProcessRunner
         private static bool TryResolveApplicationPath(string applicationName, out string? resolvedPath)
         {
             Logger.Trace("Trying to resolve application path");
-
             resolvedPath = null;
 
             if (OperatingSystem.IsWindows() && Path.IsPathRooted(applicationName))
@@ -117,6 +121,26 @@ namespace NanoDNA.ProcessRunner
 
             startInfo.ArgumentList.Add(applicationName);
 
+            if (ApplicationResolved(startInfo, out string _resolvedPath))
+            {
+                resolvedPath = _resolvedPath;
+                Logger.Trace($"Resolved Application Path : {applicationName} : {resolvedPath}");
+                return true;
+            }
+
+            return false;
+        }
+
+        /// <summary>
+        /// Executes the configured OS lookup process and extracts the first existing executable file path from its standard output.
+        /// </summary>
+        /// <param name="startInfo">Configured <see cref="ProcessStartInfo"/> for the OS lookup utility.</param>
+        /// <param name="resolvedPath">When this method returns, contains the first existing executable path found in standard output, or <see cref="string.Empty"/> if resolution failed.</param>
+        /// <returns><see langword="true"/> if the lookup process exited with code 0 and an existing file path was found; otherwise, <see langword="false"/>.</returns>
+        private static bool ApplicationResolved(ProcessStartInfo startInfo, out string resolvedPath)
+        {
+            resolvedPath = string.Empty;
+
             using (Process? process = Process.Start(startInfo))
             {
                 if (process == null)
@@ -128,7 +152,7 @@ namespace NanoDNA.ProcessRunner
                 if (process.ExitCode != 0 || string.IsNullOrWhiteSpace(output))
                     return false;
 
-                string[] candidatePaths = output.Split(new char[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
+                string[] candidatePaths = output.Split(SPLIT_CHARACTERS, StringSplitOptions.RemoveEmptyEntries);
 
                 foreach (string candidatePath in candidatePaths)
                 {
@@ -137,13 +161,12 @@ namespace NanoDNA.ProcessRunner
                     if (File.Exists(trimmedPath))
                     {
                         resolvedPath = trimmedPath;
-                        Logger.Trace($"Resolved Application Path : {applicationName} : {resolvedPath}");
                         return true;
                     }
                 }
-
-                return false;
             }
+
+            return false;
         }
     }
 }
