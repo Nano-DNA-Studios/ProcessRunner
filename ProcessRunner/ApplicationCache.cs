@@ -1,8 +1,8 @@
 ﻿using NLog;
 using System;
 using System.IO;
-using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Collections.Concurrent;
 
 namespace NanoDNA.ProcessRunner
 {
@@ -19,12 +19,12 @@ namespace NanoDNA.ProcessRunner
         /// <summary>
         /// Thread-safe cache mapping normalized application names to their resolved executable paths.
         /// </summary>
-        private static readonly ConcurrentDictionary<string, string> _availableApplications = new ConcurrentDictionary<string, string>();
+        private static readonly ConcurrentDictionary<string, string> _AvailableApplications = new ConcurrentDictionary<string, string>();
 
         /// <summary>
         /// Removes all cached application entries.
         /// </summary>
-        public static void Clear() => _availableApplications.Clear();
+        public static void Clear() => _AvailableApplications.Clear();
 
         /// <summary>
         /// Checks whether the specified application is available on the system, using the cache before resolving via the OS.
@@ -40,10 +40,10 @@ namespace NanoDNA.ProcessRunner
         /// <returns><see langword="true"/> if the entry was removed from the cache; otherwise, <see langword="false"/>.</returns>
         public static bool Invalidate(string applicationName)
         {
-            if (_availableApplications.ContainsKey(applicationName))
-                return _availableApplications.TryRemove(applicationName, out _);
+            if (_AvailableApplications.ContainsKey(applicationName))
+                return _AvailableApplications.TryRemove(applicationName, out _);
 
-            return _availableApplications.ContainsKey(applicationName);
+            return _AvailableApplications.ContainsKey(applicationName);
         }
 
         /// <summary>
@@ -63,7 +63,7 @@ namespace NanoDNA.ProcessRunner
 
             string normalizedName = applicationName.Trim();
 
-            if (_availableApplications.TryGetValue(normalizedName, out resolvedPath))
+            if (_AvailableApplications.TryGetValue(normalizedName, out resolvedPath))
             {
                 Logger.Trace($"Resolved Application {normalizedName} from Cache");
                 return true;
@@ -77,7 +77,7 @@ namespace NanoDNA.ProcessRunner
             }
 
             Logger.Debug($"Caching {normalizedName} : {resolvedPath}");
-            _availableApplications[normalizedName] = resolvedPath;
+            _AvailableApplications[normalizedName] = resolvedPath;
 
             return true;
         }
