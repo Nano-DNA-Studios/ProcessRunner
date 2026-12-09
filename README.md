@@ -223,15 +223,19 @@ When working with standard output streams that emit raw byte arrays instead of t
 * `StandardErrorBinaryReader`: An active `BinaryReader` mapping straight to the internal standard error stream buffer.
 
 ### Verification Tools
-You can check if an executable is present within the user's environment variable pathing before trying to invoke a runner profile:
+You can check whether an executable is available on the system or resolve its path through `ApplicationCache`. Verified executable paths are cached in memory across runner instances so repeated checks do not re-invoke the OS lookup utility (`where` on Windows, `which` on Unix):
 
 ```csharp
-bool hasFfmpeg = BaseProcessRunner.IsApplicationAvailable("ffmpeg");
+bool hasFfmpeg = ApplicationCache.IsApplicationAvailable("ffmpeg");
 
-if (hasFfmpeg)
+if (hasFfmpeg && ApplicationCache.TryGetApplicationPath("ffmpeg", out string? ffmpegPath))
 {
-    Console.WriteLine("FFmpeg environment path structure verified.");
+    Console.WriteLine($"FFmpeg verified at: {ffmpegPath}");
 }
+
+// Evict a single cached entry or reset the entire cache if installed tools change at runtime
+ApplicationCache.Invalidate("ffmpeg");
+ApplicationCache.Clear();
 ```
 
 ## Making your own Custom Runner
