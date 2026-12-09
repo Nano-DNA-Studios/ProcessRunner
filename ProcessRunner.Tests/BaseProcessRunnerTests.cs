@@ -44,7 +44,7 @@ namespace NanoDNA.ProcessRunner.Tests
         {
             string application = GetOSDefaultApplication();
 
-            Assert.That(TestRunner.IsApplicationAvailable(application), Is.True);
+            Assert.That(ApplicationCache.IsApplicationAvailable(application), Is.True);
 
             TestRunner runner = new TestRunner(application);
 
@@ -73,7 +73,7 @@ namespace NanoDNA.ProcessRunner.Tests
             string application = GetOSDefaultApplication();
             string workingDirectory = Directory.GetCurrentDirectory();
 
-            Assert.That(TestRunner.IsApplicationAvailable(application), Is.True);
+            Assert.That(ApplicationCache.IsApplicationAvailable(application), Is.True);
 
             TestRunner runner = new TestRunner(application, workingDirectory);
 
@@ -119,7 +119,7 @@ namespace NanoDNA.ProcessRunner.Tests
         {
             string application = GetOSDefaultApplication();
 
-            Assert.That(TestRunner.IsApplicationAvailable(application), Is.True);
+            Assert.That(ApplicationCache.IsApplicationAvailable(application), Is.True);
 
             TestRunner runner = new TestRunner(application, stdOut: stdOut, stdErr: stdErr);
 
@@ -182,7 +182,7 @@ namespace NanoDNA.ProcessRunner.Tests
                 CreateNoWindow = true
             };
 
-            Assert.That(TestRunner.IsApplicationAvailable(application), Is.True);
+            Assert.That(ApplicationCache.IsApplicationAvailable(application), Is.True);
 
             TestRunner runner = new TestRunner(startInfo);
 
@@ -562,24 +562,6 @@ namespace NanoDNA.ProcessRunner.Tests
 
             Assert.That(result, Is.False);
             Assert.That(runner.STDError, Is.Not.Empty);
-        }
-
-        /// <summary>
-        /// Tests the <see cref="BaseProcessRunner.IsApplicationAvailable(string)"/> method of <see cref="BaseProcessRunner"/> to check if a valid application is available.
-        /// </summary>
-        [Test]
-        public void IsApplicationAvailableValid()
-        {
-            Assert.That(TestRunner.IsApplicationAvailable(DEFAULT_VALID_APPLICATION), Is.True);
-        }
-
-        /// <summary>
-        /// Tests the <see cref="BaseProcessRunner.IsApplicationAvailable(string)"/> method of <see cref="BaseProcessRunner"/> to check if it returns False for invalid applications.
-        /// </summary>
-        [Test]
-        public void IsApplicationAvailableInvalid()
-        {
-            Assert.That(TestRunner.IsApplicationAvailable(DEFAULT_NON_EXISTENT_APPLICATION), Is.False);
         }
 
         /// <summary>

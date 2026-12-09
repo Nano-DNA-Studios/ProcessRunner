@@ -42,7 +42,7 @@ namespace NanoDNA.ProcessRunner.Tests
         [TestCase("ffmpeg", PlatformOperatingSystem.OSX)]
         public void ProcessRunnerConstructor_InvalidApplication(string applicationName, PlatformOperatingSystem OS)
         {
-            if (BaseProcessRunner.IsApplicationAvailable(applicationName))
+            if (ApplicationCache.IsApplicationAvailable(applicationName))
             {
                 Assert.IsTrue(true);
                 return;

@@ -130,12 +130,5 @@ namespace NanoDNA.ProcessRunner
         /// <param name="gracefulExit">Boolean flag to indicate if the process should be given a change to exit gracefully or if it should be killed instantly</param>
         /// <returns>An awaitable task with a result of True if the process succeeded, False otherwise</returns>
         public Task<bool> TryRunAsync(string args, CancellationToken cancellationToken = default, bool gracefulExit = false);
-
-        /// <summary>
-        /// Checks if the specified application is available on the system.
-        /// </summary>
-        /// <param name="applicationName">Name of the Application</param>
-        /// <returns>True if the Application Exists on the Device</returns>
-        public static abstract bool IsApplicationAvailable(string applicationName);
     }
 }

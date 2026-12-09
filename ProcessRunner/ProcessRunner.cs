@@ -42,7 +42,7 @@ namespace NanoDNA.ProcessRunner
                 throw new ArgumentException("Application name cannot be null or empty.", nameof(applicationName));
             }
 
-            if (!IsApplicationAvailable(applicationName))
+            if (!ApplicationCache.IsApplicationAvailable(applicationName))
             {
                 Logger.Error($"Application '{applicationName}' not found on the system.");
                 throw new NotSupportedException($"Application '{applicationName}' not found on the system.");

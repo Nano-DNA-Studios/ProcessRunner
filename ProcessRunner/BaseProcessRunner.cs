@@ -2,7 +2,6 @@
 using NLog;
 using System;
 using System.Collections.Generic;
-using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Text;
@@ -188,7 +187,7 @@ namespace NanoDNA.ProcessRunner
         {
             StartInfo = startInfo;
 
-            if (!IsApplicationAvailable(StartInfo.FileName))
+            if (!ApplicationCache.IsApplicationAvailable(StartInfo.FileName))
             {
                 Logger.Error($"Application '{StartInfo.FileName}' not found on the system.");
                 throw new NotSupportedException($"Application '{StartInfo.FileName}' not found on the system.");
@@ -713,31 +712,6 @@ namespace NanoDNA.ProcessRunner
                     return new byte[0];
 
                 return stream.ToArray();
-            }
-        }
-
-        /// <inheritdoc/>
-        public static bool IsApplicationAvailable(string applicationName)
-        {
-            Logger.Trace("Verifying if Application is Available");
-
-            ProcessStartInfo startInfo = new ProcessStartInfo
-            {
-                FileName = OperatingSystem.IsWindows() ? "where" : "which",
-                Arguments = applicationName,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                UseShellExecute = false
-            };
-
-            using (Process? process = Process.Start(startInfo))
-            {
-                if (process == null)
-                    return false;
-
-                process.WaitForExit();
-
-                return process.ExitCode == 0;
             }
         }
     }
