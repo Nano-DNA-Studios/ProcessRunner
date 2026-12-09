@@ -714,7 +714,5 @@ namespace NanoDNA.ProcessRunner
                 return stream.ToArray();
             }
         }
-
-        
     }
 }
